@@ -20,6 +20,8 @@ pub struct KdTree<A, T, U: AsRef<[A]>> {
     // stem
     split_value: Option<A>,
     split_dimension: Option<usize>,
+    #[cfg_attr(feature = "serialize", serde(default))]
+    split_inclusive: bool,
     // leaf
     points: Option<Vec<U>>,
     bucket: Option<Vec<T>>,
@@ -58,6 +60,7 @@ impl<A: Float + Zero + One, T, U: AsRef<[A]>> KdTree<A, T, U> {
             max_bounds: max_bounds.into_boxed_slice(),
             split_value: None,
             split_dimension: None,
+            split_inclusive: false,
             points: Some(vec![]),
             bucket: Some(vec![]),
         }
@@ -119,7 +122,9 @@ impl<A: Float + Zero + One, T, U: AsRef<[A]>> KdTree<A, T, U> {
             Some(dim) => {
                 let min = self.min_bounds[dim];
                 let max = self.max_bounds[dim];
-                self.split_value = Some(min + (max - min) / A::from(2.0).unwrap());
+                let split_val = min + (max - min) / A::from(2.0).unwrap();
+                self.split_value = Some(split_val);
+                self.split_inclusive = min == split_val;
             }
         };
         let mut left = Box::new(KdTree::with_capacity(self.dimensions, self.capacity));
@@ -485,7 +490,7 @@ impl<A: Float + Zero + One, T, U: AsRef<[A]>> KdTree<A, T, U> {
     }
 
     fn belongs_in_left(&self, point: &[A]) -> bool {
-        if self.min_bounds[self.split_dimension.unwrap()] == self.split_value.unwrap() {
+        if self.split_inclusive {
             point[self.split_dimension.unwrap()] <= self.split_value.unwrap()
         } else {
             point[self.split_dimension.unwrap()] < self.split_value.unwrap()
