@@ -1,6 +1,6 @@
-mod __util__;
+mod common;
 
-use __util__::{POINT_A, POINT_B, basic_tree};
+use common::{POINT_A, POINT_B, basic_tree};
 use kdtree::distance::squared_euclidean;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -49,13 +49,10 @@ fn nearest_within_radius_limits_distance_evaluations() {
     let counter = AtomicUsize::new(0);
     let distance = countered_distance(&counter);
 
-    tree.nearest_within_radius(&POINT_A.0, 4, None, &distance).unwrap();
-    assert_eq!(reset(&counter), 6);
-
-    tree.nearest_within_radius(&POINT_A.0, 4, Some(0.0), &distance).unwrap();
+    tree.nearest_within_radius(&POINT_A.0, 4, 0.0, &distance).unwrap();
     assert_eq!(reset(&counter), 2);
 
-    tree.nearest_within_radius(&POINT_B.0, 4, Some(1.0), &distance).unwrap();
+    tree.nearest_within_radius(&POINT_B.0, 4, 1.0, &distance).unwrap();
     assert_eq!(reset(&counter), 3);
 }
 

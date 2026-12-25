@@ -68,19 +68,28 @@ assert_eq!(
 );
 ```
 
+## Migrating from 0.8
+
+- `nearest_within_radius`, `iter_nearest_within_radius`, and `iter_nearest_within_radius_mut` now take `r` instead of `Some(r)`. For `None`, use `nearest`, `iter_nearest`, or `iter_nearest_mut` instead.
+- Bounded and unbounded iterators now share the types `NearestIter` and `NearestIterMut`.
+- The `serialize` format changed. Rebuild trees from the original points and values before saving in 0.9; 0.8 snapshots cannot be loaded directly.
+
 ## Benchmark
 
-`cargo bench` with 2.3 GHz Intel i5-7360U:
+Criterion estimates on Apple M4 with 3D points, leaf capacity 16, and squared Euclidean distance:
 
-```
-cargo bench
-     Running target/release/deps/bench-9e622e6a4ed9b92a
+| Operation | Points | Time |
+| --- | ---: | ---: |
+| Insert one point | 1,000 | 43 ns |
+| Find 8 nearest neighbors | 1,000 | 262 ns |
+| Find up to 8 neighbors within 0.02 | 1,000 | 229 ns |
+| Collect matches within 0.1 | 2,000 | 804 ns |
+| Collect matches within 0.2 | 2,000 | 1,180 ns |
+| Count matches within 0.1 | 2,000 | 479 ns |
+| Count matches within 0.2 | 2,000 | 700 ns |
 
-running 2 tests
-test bench_add_to_kdtree_with_1k_3d_points       ... bench:         106 ns/iter (+/- 25)
-test bench_nearest_from_kdtree_with_1k_3d_points ... bench:       1,237 ns/iter (+/- 266)
-
-test result: ok. 0 passed; 0 failed; 0 ignored; 2 measured; 0 filtered out
+```sh
+cargo bench --bench bench -- '^bench_' --quick
 ```
 
 Thanks [Eh2406](https://github.com/Eh2406) for various fixes and perf improvements.

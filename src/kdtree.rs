@@ -1,66 +1,80 @@
 use std::collections::BinaryHeap;
 
-use num_traits::{Float, One, Zero};
-use thiserror::Error;
+use num_traits::Float;
+#[cfg(feature = "serialize")]
+use serde::{Deserialize, Serialize};
 
 use crate::heap_element::HeapElement;
 
 #[cfg_attr(feature = "serialize", derive(Serialize, Deserialize))]
 #[derive(Clone, Debug)]
 pub struct KdTree<A, T, U: AsRef<[A]>> {
-    // node
-    left: Option<Box<KdTree<A, T, U>>>,
-    right: Option<Box<KdTree<A, T, U>>>,
-    // common
-    dimensions: usize,
     capacity: usize,
     size: usize,
-    min_bounds: Box<[A]>,
-    max_bounds: Box<[A]>,
-    // stem
-    split_value: Option<A>,
-    split_dimension: Option<usize>,
-    // leaf
-    points: Option<Vec<U>>,
-    bucket: Option<Vec<T>>,
+    bounds: Box<[(A, A)]>,
+    node: Node<A, T, U>,
 }
 
-#[derive(Error, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serialize", derive(Serialize, Deserialize))]
+#[derive(Clone, Debug)]
+enum Node<A, T, U: AsRef<[A]>> {
+    Leaf(Vec<(U, T)>),
+    Stem {
+        split: Split<A>,
+        children: Box<[KdTree<A, T, U>; 2]>,
+    },
+}
+
+#[cfg_attr(feature = "serialize", derive(Serialize, Deserialize))]
+#[derive(Clone, Debug)]
+struct Split<A> {
+    axis: usize,
+    value: A,
+}
+
+impl<A: Float> Split<A> {
+    fn side(&self, point: &[A]) -> usize {
+        usize::from(point[self.axis] >= self.value)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub enum ErrorKind {
-    #[error("wrong dimension")]
     WrongDimension,
-    #[error("non-finite coordinate")]
     NonFiniteCoordinate,
-    #[error("zero capacity")]
     ZeroCapacity,
 }
 
-impl<A: Float + Zero + One, T, U: AsRef<[A]>> KdTree<A, T, U> {
-    // ============================================================================
-    // === STRUCTURE ===
-    // ============================================================================
-    /// Create a new KD tree, specifying the dimension size of each point
+impl std::fmt::Display for ErrorKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::WrongDimension => "wrong dimension",
+            Self::NonFiniteCoordinate => "non-finite coordinate",
+            Self::ZeroCapacity => "zero capacity",
+        })
+    }
+}
+
+impl std::error::Error for ErrorKind {}
+
+impl<A: Float, T, U: AsRef<[A]>> KdTree<A, T, U> {
+    /// Create a tree with the given number of dimensions and a leaf capacity of 16.
     pub fn new(dims: usize) -> Self {
-        KdTree::with_capacity(dims, 2_usize.pow(4))
+        Self::with_capacity(dims, 16)
     }
 
-    /// Create a new KD tree, specifying the dimension size of each point and the capacity of leaf nodes
+    /// Create a tree with a custom leaf capacity. Identical points can share a larger leaf.
     pub fn with_capacity(dimensions: usize, capacity: usize) -> Self {
-        let min_bounds = vec![A::max_value(); dimensions];
-        let max_bounds = vec![A::min_value(); dimensions];
-        KdTree {
-            left: None,
-            right: None,
-            dimensions,
+        Self {
             capacity,
             size: 0,
-            min_bounds: min_bounds.into_boxed_slice(),
-            max_bounds: max_bounds.into_boxed_slice(),
-            split_value: None,
-            split_dimension: None,
-            points: Some(vec![]),
-            bucket: Some(vec![]),
+            bounds: vec![(A::max_value(), A::min_value()); dimensions].into_boxed_slice(),
+            node: Node::Leaf(Vec::new()),
         }
+    }
+
+    pub fn size(&self) -> usize {
+        self.size
     }
 
     pub fn add(&mut self, point: U, data: T) -> Result<(), ErrorKind> {
@@ -68,220 +82,109 @@ impl<A: Float + Zero + One, T, U: AsRef<[A]>> KdTree<A, T, U> {
             return Err(ErrorKind::ZeroCapacity);
         }
         self.check_point(point.as_ref())?;
-        self.add_unchecked(point, data)
+        self.insert(point, data);
+        Ok(())
     }
 
-    fn add_unchecked(&mut self, point: U, data: T) -> Result<(), ErrorKind> {
-        if self.is_leaf() {
-            self.add_to_bucket(point, data);
-            return Ok(());
+    fn insert(&mut self, point: U, data: T) {
+        for ((min, max), &x) in self.bounds.iter_mut().zip(point.as_ref()) {
+            if x < *min {
+                *min = x;
+            }
+            if x > *max {
+                *max = x;
+            }
         }
-        self.extend(point.as_ref());
         self.size += 1;
-        let next = if self.belongs_in_left(point.as_ref()) {
-            self.left.as_mut()
+        match &mut self.node {
+            Node::Stem { split, children } => {
+                children[split.side(point.as_ref())].insert(point, data);
+            }
+            Node::Leaf(entries) => {
+                entries.push((point, data));
+                if entries.len() > self.capacity {
+                    self.split();
+                }
+            }
+        }
+    }
+
+    fn split(&mut self) {
+        let mut widest = A::zero();
+        let mut axis = 0;
+        for (i, &(min, max)) in self.bounds.iter().enumerate() {
+            let width = max - min;
+            if width > widest {
+                widest = width;
+                axis = i;
+            }
+        }
+        if widest == A::zero() {
+            return;
+        }
+
+        let (min, max) = self.bounds[axis];
+        let two = A::one() + A::one();
+        let midpoint = if widest.is_infinite() {
+            min / two + max / two
         } else {
-            self.right.as_mut()
+            min + widest / two
         };
-        next.unwrap().add_unchecked(point, data)
-    }
-
-    fn add_to_bucket(&mut self, point: U, data: T) {
-        self.extend(point.as_ref());
-        let mut points = self.points.take().unwrap();
-        let mut bucket = self.bucket.take().unwrap();
-        points.push(point);
-        bucket.push(data);
-        self.size += 1;
-        if self.size > self.capacity {
-            self.split(points, bucket);
-        } else {
-            self.points = Some(points);
-            self.bucket = Some(bucket);
-        }
-    }
-
-    fn split(&mut self, mut points: Vec<U>, mut bucket: Vec<T>) {
-        let mut max = A::zero();
-        for dim in 0..self.dimensions {
-            let diff = self.max_bounds[dim] - self.min_bounds[dim];
-            if !diff.is_nan() && diff > max {
-                max = diff;
-                self.split_dimension = Some(dim);
-            }
-        }
-        match self.split_dimension {
-            None => {
-                self.points = Some(points);
-                self.bucket = Some(bucket);
-                return;
-            }
-            Some(dim) => {
-                let min = self.min_bounds[dim];
-                let max = self.max_bounds[dim];
-                self.split_value = Some(min + (max - min) / A::from(2.0).unwrap());
-            }
+        // Keep the partition strictly `< split` even when the midpoint rounds down to min.
+        let split = Split {
+            axis,
+            value: if midpoint > min { midpoint } else { max },
         };
-        let mut left = Box::new(KdTree::with_capacity(self.dimensions, self.capacity));
-        let mut right = Box::new(KdTree::with_capacity(self.dimensions, self.capacity));
-        while !points.is_empty() {
-            let point = points.swap_remove(0);
-            let data = bucket.swap_remove(0);
-            if self.belongs_in_left(point.as_ref()) {
-                left.add_to_bucket(point, data);
-            } else {
-                right.add_to_bucket(point, data);
-            }
+        let mut children = Box::new(std::array::from_fn(|_| {
+            Self::with_capacity(self.bounds.len(), self.capacity)
+        }));
+        let Node::Leaf(entries) = &mut self.node else {
+            unreachable!()
+        };
+        for (point, data) in std::mem::take(entries) {
+            children[split.side(point.as_ref())].insert(point, data);
         }
-        self.left = Some(left);
-        self.right = Some(right);
+        self.node = Node::Stem { split, children };
     }
 
+    /// Remove every occurrence of this point and value.
     pub fn remove(&mut self, point: &U, data: &T) -> Result<usize, ErrorKind>
     where
-        T: std::cmp::PartialEq,
-        U: std::cmp::PartialEq,
+        T: PartialEq,
+        U: PartialEq,
     {
-        let mut removed = 0;
         self.check_point(point.as_ref())?;
-        if let (Some(mut points), Some(mut bucket)) = (self.points.take(), self.bucket.take()) {
-            while let Some(p_index) = points
-                .iter()
-                .zip(bucket.iter())
-                .position(|(p, d)| p == point && d == data)
-            {
-                points.remove(p_index);
-                bucket.remove(p_index);
-                removed += 1;
-                self.size -= 1;
-            }
-            self.points = Some(points);
-            self.bucket = Some(bucket);
-        } else {
-            if let Some(right) = self.right.as_mut() {
-                let right_removed = right.remove(point, data)?;
-                if right_removed > 0 {
-                    self.size -= right_removed;
-                    removed += right_removed;
-                }
-            }
-            if let Some(left) = self.left.as_mut() {
-                let left_removed = left.remove(point, data)?;
-                if left_removed > 0 {
-                    self.size -= left_removed;
-                    removed += left_removed;
-                }
-            }
-        }
-        Ok(removed)
+        Ok(self.remove_unchecked(point, data))
     }
 
-    pub fn size(&self) -> usize {
-        self.size
+    fn remove_unchecked(&mut self, point: &U, data: &T) -> usize
+    where
+        T: PartialEq,
+        U: PartialEq,
+    {
+        let removed = match &mut self.node {
+            Node::Stem { split, children } => children[split.side(point.as_ref())].remove_unchecked(point, data),
+            Node::Leaf(entries) => {
+                entries.retain(|(p, d)| p != point || d != data);
+                self.size - entries.len()
+            }
+        };
+        self.size -= removed;
+        removed
     }
 
-    // ============================================================================
-    // === NEAREST QUERIES ===
-    // ============================================================================
+    // === Distance queries ===
+
+    /// Return up to `num` nearest neighbors in increasing distance order.
     pub fn nearest<F>(&self, point: &[A], num: usize, distance: &F) -> Result<Vec<(A, &T)>, ErrorKind>
     where
         F: Fn(&[A], &[A]) -> A,
     {
-        self.nearest_within_radius_internal(point, num, A::max_value(), distance)
+        self.nearest_within_radius(point, num, A::infinity(), distance)
     }
 
+    /// Return the nearest `num` matches whose distance is at most `radius`, closest first.
     pub fn nearest_within_radius<F>(
-        &self,
-        point: &[A],
-        num: usize,
-        radius: Option<A>,
-        distance: &F,
-    ) -> Result<Vec<(A, &T)>, ErrorKind>
-    where
-        F: Fn(&[A], &[A]) -> A,
-    {
-        let radius = radius.unwrap_or_else(A::max_value);
-        self.nearest_within_radius_internal(point, num, radius, distance)
-    }
-
-    pub fn iter_nearest<'a, F>(
-        &'a self,
-        point: &'a [A],
-        distance: &'a F,
-    ) -> Result<NearestIter<'a, A, T, U, F>, ErrorKind>
-    where
-        F: Fn(&[A], &[A]) -> A,
-    {
-        self.iter_nearest_within_radius(point, None, distance)
-            .map(|inner| NearestIter { inner })
-    }
-
-    pub fn iter_nearest_within_radius<'a, F>(
-        &'a self,
-        point: &'a [A],
-        radius: Option<A>,
-        distance: &'a F,
-    ) -> Result<NearestWithinRadiusIter<'a, A, T, U, F>, ErrorKind>
-    where
-        F: Fn(&[A], &[A]) -> A,
-    {
-        self.check_point(point)?;
-        let mut pending = BinaryHeap::new();
-        let evaluated = BinaryHeap::<HeapElement<A, &T>>::new();
-        pending.push(HeapElement {
-            distance: A::zero(),
-            element: self,
-        });
-        Ok(NearestWithinRadiusIter {
-            point,
-            pending,
-            evaluated,
-            distance,
-            radius: radius.unwrap_or_else(A::max_value),
-        })
-    }
-
-    pub fn iter_nearest_mut<'a, F>(
-        &'a mut self,
-        point: &'a [A],
-        distance: &'a F,
-    ) -> Result<NearestIterMut<'a, A, T, U, F>, ErrorKind>
-    where
-        F: Fn(&[A], &[A]) -> A,
-    {
-        let radius_iter = self.iter_nearest_within_radius_mut(point, None, distance)?;
-        Ok(NearestIterMut { inner: radius_iter })
-    }
-
-    pub fn iter_nearest_within_radius_mut<'a, F>(
-        &'a mut self,
-        point: &'a [A],
-        radius: Option<A>,
-        distance: &'a F,
-    ) -> Result<NearestWithinRadiusIterMut<'a, A, T, U, F>, ErrorKind>
-    where
-        F: Fn(&[A], &[A]) -> A,
-    {
-        self.check_point(point)?;
-        let mut pending = BinaryHeap::new();
-        let evaluated = BinaryHeap::<HeapElement<A, &mut T>>::new();
-        pending.push(HeapElement {
-            distance: A::zero(),
-            element: self,
-        });
-        Ok(NearestWithinRadiusIterMut {
-            point,
-            pending,
-            evaluated,
-            distance,
-            radius: radius.unwrap_or_else(A::max_value),
-        })
-    }
-
-    // ============================================================================
-    // === NEAREST HELPERS ===
-    // ============================================================================
-    fn nearest_within_radius_internal<F>(
         &self,
         point: &[A],
         num: usize,
@@ -292,432 +195,306 @@ impl<A: Float + Zero + One, T, U: AsRef<[A]>> KdTree<A, T, U> {
         F: Fn(&[A], &[A]) -> A,
     {
         self.check_point(point)?;
-        let num = std::cmp::min(num, self.size);
+        let num = num.min(self.size);
         if num == 0 {
-            return Ok(vec![]);
+            return Ok(Vec::new());
         }
-        let mut pending = BinaryHeap::new();
-        let mut evaluated = BinaryHeap::<HeapElement<A, &T>>::new();
-        pending.push(HeapElement {
-            distance: A::zero(),
-            element: self,
+        let mut best = BinaryHeap::new();
+        self.visit(point, distance, radius, |dist, value, limit| {
+            let item = HeapElement {
+                distance: dist,
+                element: value,
+            };
+            if best.len() < num {
+                best.push(item);
+            } else if item < *best.peek().unwrap() {
+                best.pop();
+                best.push(item);
+            }
+            if best.len() == num {
+                *limit = best.peek().unwrap().distance;
+            }
         });
-        while !pending.is_empty()
-            && (-pending.peek().unwrap().distance <= radius)
-            && (evaluated.len() < num || (-pending.peek().unwrap().distance <= evaluated.peek().unwrap().distance))
-        {
-            self.nearest_step(point, num, radius, distance, &mut pending, &mut evaluated);
-        }
-        Ok(evaluated
-            .into_sorted_vec()
-            .into_iter()
-            .take(num)
-            .map(Into::into)
-            .collect())
+        Ok(best.into_sorted_vec().into_iter().map(Into::into).collect())
     }
 
-    fn nearest_step<'b, F>(
-        &self,
-        point: &[A],
-        num: usize,
-        max_dist: A,
-        distance: &F,
-        pending: &mut BinaryHeap<HeapElement<A, &'b Self>>,
-        evaluated: &mut BinaryHeap<HeapElement<A, &'b T>>,
-    ) where
-        F: Fn(&[A], &[A]) -> A,
-    {
-        let mut curr = pending.pop().unwrap().element;
-        debug_assert!(evaluated.len() <= num);
-        let evaluated_dist = if evaluated.len() == num {
-            max_dist.min(evaluated.peek().unwrap().distance)
-        } else {
-            max_dist
-        };
-
-        while !curr.is_leaf() {
-            let candidate;
-            if curr.belongs_in_left(point) {
-                candidate = curr.right.as_ref().unwrap();
-                curr = curr.left.as_ref().unwrap();
-            } else {
-                candidate = curr.left.as_ref().unwrap();
-                curr = curr.right.as_ref().unwrap();
-            }
-            let candidate_to_space =
-                Self::distance_to_space(point, &candidate.min_bounds, &candidate.max_bounds, distance);
-            if candidate_to_space <= evaluated_dist {
-                pending.push(HeapElement {
-                    distance: candidate_to_space * -A::one(),
-                    element: &**candidate,
-                });
-            }
-        }
-
-        let points = curr.points.as_ref().unwrap().iter();
-        let bucket = curr.bucket.as_ref().unwrap().iter();
-        let iter = points.zip(bucket).map(|(p, d)| HeapElement {
-            distance: distance(point, p.as_ref()),
-            element: d,
-        });
-        for element in iter {
-            if element.distance <= max_dist {
-                if evaluated.len() < num {
-                    evaluated.push(element);
-                } else if element < *evaluated.peek().unwrap() {
-                    evaluated.pop();
-                    evaluated.push(element);
-                }
-            }
-        }
-    }
-
-    fn distance_to_space<F, V>(p1: &[V], min_bounds: &[V], max_bounds: &[V], distance: &F) -> V
-    where
-        F: Fn(&[V], &[V]) -> V,
-        V: Float,
-    {
-        let mut p2 = vec![V::nan(); p1.len()];
-        for i in 0..p1.len() {
-            if p1[i] > max_bounds[i] {
-                p2[i] = max_bounds[i];
-            } else if p1[i] < min_bounds[i] {
-                p2[i] = min_bounds[i];
-            } else {
-                p2[i] = p1[i];
-            }
-        }
-        distance(p1, &p2[..])
-    }
-
-    // ============================================================================
-    // === WITHIN QUERIES ===
-    // ============================================================================
+    /// Return all matches in arbitrary order, including points at `radius`.
     pub fn within<F>(&self, point: &[A], radius: A, distance: &F) -> Result<Vec<(A, &T)>, ErrorKind>
     where
         F: Fn(&[A], &[A]) -> A,
     {
         self.check_point(point)?;
-        if self.size == 0 {
-            return Ok(vec![]);
-        }
-        let evaluated = self.evaluated_heap(point, radius, distance);
-        Ok(evaluated.into_iter().map(Into::into).collect())
+        let mut matches = Vec::new();
+        self.visit(point, distance, radius, |dist, value, _| matches.push((dist, value)));
+        Ok(matches)
     }
 
+    /// Count matches without collecting them.
     pub fn within_count<F>(&self, point: &[A], radius: A, distance: &F) -> Result<usize, ErrorKind>
     where
         F: Fn(&[A], &[A]) -> A,
     {
         self.check_point(point)?;
-        if self.size == 0 {
-            return Ok(0);
-        }
-        let evaluated = self.evaluated_heap(point, radius, distance);
-        Ok(evaluated.len())
+        let mut count = 0;
+        self.visit(point, distance, radius, |_, _, _| count += 1);
+        Ok(count)
     }
 
-    // ============================================================================
-    // === BOUNDING BOX ===
-    // ============================================================================
-
-    pub fn bounding_box(&self, min_bounds: &[A], max_bounds: &[A]) -> Result<Vec<&T>, ErrorKind> {
-        self.check_point(min_bounds)?;
-        self.check_point(max_bounds)?;
-        if self.size == 0 {
-            return Ok(vec![]);
-        }
-        let mut pending = vec![];
-        let mut evaluated = vec![];
-        pending.push(self);
-        while let Some(curr) = pending.pop() {
-            if curr.is_leaf() {
-                let points = curr.points.as_ref().unwrap().iter();
-                let bucket = curr.bucket.as_ref().unwrap().iter();
-                for (p, b) in points.zip(bucket) {
-                    if Self::in_bounding_box(p.as_ref(), min_bounds, max_bounds) {
-                        evaluated.push(b);
-                    }
-                }
-            } else {
-                if curr.belongs_in_left(min_bounds) {
-                    pending.push(curr.left.as_ref().unwrap());
-                }
-                if !curr.belongs_in_left(max_bounds) {
-                    pending.push(curr.right.as_ref().unwrap());
-                }
-            }
-        }
-
-        Ok(evaluated)
-    }
-
-    fn in_bounding_box<V>(p: &[V], min_bounds: &[V], max_bounds: &[V]) -> bool
-    where
-        V: Float,
-    {
-        for ((l, h), v) in min_bounds.iter().zip(max_bounds.iter()).zip(p) {
-            if v < l || v > h {
-                return false;
-            }
-        }
-        true
-    }
-
-    // ============================================================================
-    // === SHARED TRAVERSAL UTILITIES ===
-    // ============================================================================
-    #[inline(always)]
-    fn evaluated_heap<F>(&self, point: &[A], radius: A, distance: &F) -> BinaryHeap<HeapElement<A, &T>>
+    fn visit<'a, F>(&'a self, point: &[A], distance: &F, mut limit: A, mut visit: impl FnMut(A, &'a T, &mut A))
     where
         F: Fn(&[A], &[A]) -> A,
     {
-        let mut pending = BinaryHeap::new();
-        let mut evaluated = BinaryHeap::<HeapElement<A, &T>>::new();
-        pending.push(HeapElement {
-            distance: A::zero(),
-            element: self,
-        });
-        while !pending.is_empty() && (-pending.peek().unwrap().distance <= radius) {
-            self.nearest_step(point, self.size, radius, distance, &mut pending, &mut evaluated);
-        }
-        evaluated
-    }
-
-    fn belongs_in_left(&self, point: &[A]) -> bool {
-        if self.min_bounds[self.split_dimension.unwrap()] == self.split_value.unwrap() {
-            point[self.split_dimension.unwrap()] <= self.split_value.unwrap()
-        } else {
-            point[self.split_dimension.unwrap()] < self.split_value.unwrap()
-        }
-    }
-
-    fn extend(&mut self, point: &[A]) {
-        let min = self.min_bounds.iter_mut();
-        let max = self.max_bounds.iter_mut();
-        for ((l, h), v) in min.zip(max).zip(point.iter()) {
-            if v < l {
-                *l = *v
+        let mut scratch = Vec::new();
+        let mut pending = Vec::new();
+        let mut curr = self;
+        loop {
+            match &curr.node {
+                Node::Stem { split, children } => {
+                    let near = split.side(point);
+                    let far = &children[1 - near];
+                    let lower = distance_to_space(point, &far.bounds, distance, &mut scratch);
+                    if lower <= limit {
+                        pending.push((lower, far));
+                    }
+                    curr = &children[near];
+                }
+                Node::Leaf(entries) => {
+                    for (p, value) in entries {
+                        let dist = distance(point, p.as_ref());
+                        if dist <= limit {
+                            visit(dist, value, &mut limit);
+                        }
+                    }
+                    // A nearer leaf may have tightened the cutoff since this subtree was queued.
+                    loop {
+                        let Some((lower, next)) = pending.pop() else { return };
+                        if lower <= limit {
+                            curr = next;
+                            break;
+                        }
+                    }
+                }
             }
-            if v > h {
-                *h = *v
-            }
         }
     }
 
-    fn is_leaf(&self) -> bool {
-        self.bucket.is_some()
-            && self.points.is_some()
-            && self.split_value.is_none()
-            && self.split_dimension.is_none()
-            && self.left.is_none()
-            && self.right.is_none()
+    /// Iterate in increasing distance order.
+    pub fn iter_nearest<'a, F>(
+        &'a self,
+        point: &'a [A],
+        distance: &'a F,
+    ) -> Result<NearestIter<'a, A, T, U, F>, ErrorKind>
+    where
+        F: Fn(&[A], &[A]) -> A,
+    {
+        self.iter_nearest_within_radius(point, A::infinity(), distance)
+    }
+
+    /// Iterate in increasing distance order up to and including `radius`.
+    pub fn iter_nearest_within_radius<'a, F>(
+        &'a self,
+        point: &'a [A],
+        radius: A,
+        distance: &'a F,
+    ) -> Result<NearestIter<'a, A, T, U, F>, ErrorKind>
+    where
+        F: Fn(&[A], &[A]) -> A,
+    {
+        self.check_point(point)?;
+        Ok(NearestIter {
+            point,
+            distance,
+            radius,
+            pending: BinaryHeap::from([HeapElement {
+                distance: A::zero(),
+                element: self,
+            }]),
+            evaluated: BinaryHeap::new(),
+            scratch: Vec::new(),
+        })
+    }
+
+    /// Iterate over mutable values in increasing distance order.
+    pub fn iter_nearest_mut<'a, F>(
+        &'a mut self,
+        point: &'a [A],
+        distance: &'a F,
+    ) -> Result<NearestIterMut<'a, A, T, U, F>, ErrorKind>
+    where
+        F: Fn(&[A], &[A]) -> A,
+    {
+        self.iter_nearest_within_radius_mut(point, A::infinity(), distance)
+    }
+
+    /// Iterate over mutable values in increasing distance order up to and including `radius`.
+    pub fn iter_nearest_within_radius_mut<'a, F>(
+        &'a mut self,
+        point: &'a [A],
+        radius: A,
+        distance: &'a F,
+    ) -> Result<NearestIterMut<'a, A, T, U, F>, ErrorKind>
+    where
+        F: Fn(&[A], &[A]) -> A,
+    {
+        self.check_point(point)?;
+        Ok(NearestIterMut {
+            point,
+            distance,
+            radius,
+            pending: BinaryHeap::from([HeapElement {
+                distance: A::zero(),
+                element: self,
+            }]),
+            evaluated: BinaryHeap::new(),
+            scratch: Vec::new(),
+        })
+    }
+
+    /// Return values inside the closed, axis-aligned box in arbitrary order.
+    pub fn bounding_box(&self, min: &[A], max: &[A]) -> Result<Vec<&T>, ErrorKind> {
+        self.check_point(min)?;
+        self.check_point(max)?;
+        let mut matches = Vec::new();
+        let mut pending = vec![self];
+        while let Some(curr) = pending.pop() {
+            match &curr.node {
+                Node::Leaf(entries) => {
+                    for (point, value) in entries {
+                        if point
+                            .as_ref()
+                            .iter()
+                            .enumerate()
+                            .all(|(i, &x)| min[i] <= x && x <= max[i])
+                        {
+                            matches.push(value);
+                        }
+                    }
+                }
+                Node::Stem { split, children } => {
+                    let axis = split.axis;
+                    let [left, right] = children.as_ref();
+                    if min[axis] <= left.bounds[axis].1 {
+                        pending.push(left);
+                    }
+                    if max[axis] >= right.bounds[axis].0 {
+                        pending.push(right);
+                    }
+                }
+            }
+        }
+        Ok(matches)
     }
 
     fn check_point(&self, point: &[A]) -> Result<(), ErrorKind> {
-        if self.dimensions != point.len() {
+        if self.bounds.len() != point.len() {
             return Err(ErrorKind::WrongDimension);
         }
-        for n in point {
-            if !n.is_finite() {
-                return Err(ErrorKind::NonFiniteCoordinate);
-            }
+        if point.iter().any(|x| !x.is_finite()) {
+            return Err(ErrorKind::NonFiniteCoordinate);
         }
         Ok(())
     }
 }
 
-// ============================================================================
-// === NEAREST ITERATOR TYPES ===
-// ============================================================================
-
-pub struct NearestIter<'a, A: Float, T, U: AsRef<[A]>, F: Fn(&[A], &[A]) -> A> {
-    inner: NearestWithinRadiusIter<'a, A, T, U, F>,
+fn distance_to_space<A: Float>(
+    point: &[A],
+    bounds: &[(A, A)],
+    distance: &impl Fn(&[A], &[A]) -> A,
+    scratch: &mut Vec<A>,
+) -> A {
+    scratch.clear();
+    scratch.extend(point.iter().zip(bounds).map(|(&x, &(min, max))| x.max(min).min(max)));
+    distance(point, scratch)
 }
 
-impl<'a, A: Float + Zero + One, T, U: AsRef<[A]>, F> Iterator for NearestIter<'a, A, T, U, F>
-where
-    F: Fn(&[A], &[A]) -> A,
-{
-    type Item = (A, &'a T);
-    fn next(&mut self) -> Option<(A, &'a T)> {
-        self.inner.next()
-    }
-}
+// === Lazy nearest queries ===
 
-pub struct NearestIterMut<'a, A: Float, T, U: AsRef<[A]>, F: Fn(&[A], &[A]) -> A> {
-    inner: NearestWithinRadiusIterMut<'a, A, T, U, F>,
-}
-
-impl<'a, A: Float + Zero + One, T, U: AsRef<[A]>, F> Iterator for NearestIterMut<'a, A, T, U, F>
-where
-    F: Fn(&[A], &[A]) -> A,
-{
-    type Item = (A, &'a mut T);
-    fn next(&mut self) -> Option<(A, &'a mut T)> {
-        self.inner.next()
-    }
-}
-
-pub struct NearestWithinRadiusIter<'a, A: Float, T, U: AsRef<[A]>, F: Fn(&[A], &[A]) -> A> {
-    point: &'a [A],
-    pending: BinaryHeap<HeapElement<A, &'a KdTree<A, T, U>>>,
-    evaluated: BinaryHeap<HeapElement<A, &'a T>>,
-    distance: &'a F,
-    radius: A,
-}
-
-impl<'a, A: Float + Zero + One, T, U: AsRef<[A]>, F> Iterator for NearestWithinRadiusIter<'a, A, T, U, F>
-where
-    F: Fn(&[A], &[A]) -> A,
-{
-    type Item = (A, &'a T);
-    fn next(&mut self) -> Option<(A, &'a T)> {
-        let distance = self.distance;
-        let point = self.point;
-        let radius_limit = self.radius;
-        while !self.pending.is_empty()
-            && (-self.pending.peek().unwrap().distance <= radius_limit)
-            && (self.evaluated.peek().map_or(A::max_value(), |x| -x.distance) >= -self.pending.peek().unwrap().distance)
-        {
-            let mut curr = self.pending.pop().unwrap().element;
-            while !curr.is_leaf() {
-                let candidate;
-                if curr.belongs_in_left(point) {
-                    candidate = curr.right.as_ref().unwrap();
-                    curr = curr.left.as_ref().unwrap();
-                } else {
-                    candidate = curr.left.as_ref().unwrap();
-                    curr = curr.right.as_ref().unwrap();
-                }
-                let candidate_distance =
-                    KdTree::<A, T, U>::distance_to_space(point, &candidate.min_bounds, &candidate.max_bounds, distance);
-                if candidate_distance <= radius_limit {
-                    self.pending.push(HeapElement {
-                        distance: -candidate_distance,
-                        element: &**candidate,
-                    });
-                }
-            }
-            let points = curr.points.as_ref().unwrap().iter();
-            let bucket = curr.bucket.as_ref().unwrap().iter();
-            self.evaluated.extend(points.zip(bucket).filter_map(|(p, d)| {
-                let dist = distance(point, p.as_ref());
-                if dist <= radius_limit {
-                    Some(HeapElement {
-                        distance: -dist,
-                        element: d,
-                    })
-                } else {
-                    None
-                }
-            }));
+// Both iterators descend through disjoint children. Only the borrow of each node and value differs.
+macro_rules! nearest_iter {
+    ($name:ident $(, $mutable:tt)?) => {
+        pub struct $name<'a, A: Float, T, U: AsRef<[A]>, F: Fn(&[A], &[A]) -> A> {
+            point: &'a [A],
+            distance: &'a F,
+            radius: A,
+            pending: BinaryHeap<HeapElement<A, &'a $($mutable)? KdTree<A, T, U>>>,
+            evaluated: BinaryHeap<HeapElement<A, &'a $($mutable)? T>>,
+            scratch: Vec<A>,
         }
-        self.evaluated.pop().map(|x| (-x.distance, x.element))
-    }
-}
 
-pub struct NearestWithinRadiusIterMut<'a, A: Float, T, U: AsRef<[A]>, F: Fn(&[A], &[A]) -> A> {
-    point: &'a [A],
-    pending: BinaryHeap<HeapElement<A, &'a mut KdTree<A, T, U>>>,
-    evaluated: BinaryHeap<HeapElement<A, &'a mut T>>,
-    distance: &'a F,
-    radius: A,
-}
+        impl<'a, A: Float, T, U: AsRef<[A]>, F: Fn(&[A], &[A]) -> A> Iterator for $name<'a, A, T, U, F> {
+            type Item = (A, &'a $($mutable)? T);
 
-impl<'a, A: Float + Zero + One, T, U: AsRef<[A]>, F> Iterator for NearestWithinRadiusIterMut<'a, A, T, U, F>
-where
-    F: Fn(&[A], &[A]) -> A,
-{
-    type Item = (A, &'a mut T);
-    fn next(&mut self) -> Option<(A, &'a mut T)> {
-        let distance = self.distance;
-        let point = self.point;
-        let radius_limit = self.radius;
-        while !self.pending.is_empty()
-            && (-self.pending.peek().unwrap().distance <= radius_limit)
-            && (self.evaluated.peek().map_or(A::max_value(), |x| -x.distance) >= -self.pending.peek().unwrap().distance)
-        {
-            let mut curr = &mut *self.pending.pop().unwrap().element;
-            while !curr.is_leaf() {
-                let candidate;
-                if curr.belongs_in_left(point) {
-                    candidate = curr.right.as_mut().unwrap();
-                    curr = curr.left.as_mut().unwrap();
-                } else {
-                    candidate = curr.left.as_mut().unwrap();
-                    curr = curr.right.as_mut().unwrap();
+            fn next(&mut self) -> Option<Self::Item> {
+                // Negated distances make both heaps pop the closest item first.
+                while let Some(next) = self.pending.peek() {
+                    if -next.distance > self.radius || self.evaluated.peek().is_some_and(|e| e.distance > next.distance) {
+                        break;
+                    }
+                    let mut curr = self.pending.pop().unwrap().element;
+                    loop {
+                        match & $($mutable)? curr.node {
+                            Node::Stem { split, children } => {
+                                let [left, right] = & $($mutable)? **children;
+                                let (near, far) = if split.side(self.point) == 0 { (left, right) } else { (right, left) };
+                                let lower = distance_to_space(self.point, &far.bounds, self.distance, &mut self.scratch);
+                                if lower <= self.radius {
+                                    self.pending.push(HeapElement { distance: -lower, element: far });
+                                }
+                                curr = near;
+                            }
+                            Node::Leaf(entries) => {
+                                for (point, value) in entries {
+                                    let dist = (self.distance)(self.point, point.as_ref());
+                                    if dist <= self.radius {
+                                        self.evaluated.push(HeapElement { distance: -dist, element: value });
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                    }
                 }
-                let candidate_distance =
-                    KdTree::<A, T, U>::distance_to_space(point, &candidate.min_bounds, &candidate.max_bounds, distance);
-                if candidate_distance <= radius_limit {
-                    self.pending.push(HeapElement {
-                        distance: -candidate_distance,
-                        element: &mut **candidate,
-                    });
-                }
+                self.evaluated.pop().map(|item| (-item.distance, item.element))
             }
-            let points = curr.points.as_ref().unwrap().iter();
-            let bucket = curr.bucket.as_mut().unwrap().iter_mut();
-            self.evaluated.extend(points.zip(bucket).filter_map(|(p, d)| {
-                let dist = distance(point, p.as_ref());
-                if dist <= radius_limit {
-                    Some(HeapElement {
-                        distance: -dist,
-                        element: d,
-                    })
-                } else {
-                    None
-                }
-            }));
         }
-        self.evaluated.pop().map(|x| (-x.distance, x.element))
-    }
+    };
 }
+
+nearest_iter!(NearestIter);
+nearest_iter!(NearestIterMut, mut);
 
 #[cfg(test)]
 mod tests {
-    extern crate rand;
-    use super::KdTree;
-
-    fn random_point() -> ([f64; 2], i32) {
-        rand::random::<([f64; 2], i32)>()
-    }
+    use super::{KdTree, Node, distance_to_space};
 
     #[test]
     fn it_holds_onto_capacity_before_splitting() {
-        let mut tree: KdTree<f64, i32, [f64; 2]> = KdTree::new(2);
-        let capacity = 2_usize.pow(4);
-        for _ in 0..capacity {
-            let (pos, data) = random_point();
-            tree.add(pos, data).unwrap();
-        }
-        assert_eq!(tree.size(), capacity);
-        assert!(tree.left.is_none() && tree.right.is_none());
-        {
-            let (pos, data) = random_point();
-            tree.add(pos, data).unwrap();
-        }
-        assert_eq!(tree.size(), capacity + 1);
-        assert!(tree.left.is_some() && tree.right.is_some());
+        let mut tree = KdTree::with_capacity(1, 2);
+        tree.add([0.0], 0).unwrap();
+        tree.add([1.0], 1).unwrap();
+        assert_eq!(tree.size(), 2);
+        assert!(matches!(tree.node, Node::Leaf(_)));
+
+        tree.add([2.0], 2).unwrap();
+        assert_eq!(tree.size(), 3);
+        assert!(matches!(tree.node, Node::Stem { .. }));
     }
 
     #[test]
     fn test_normal_distance_to_space() {
         use crate::distance::squared_euclidean;
-        let dis =
-            KdTree::<f64, i32, [f64; 2]>::distance_to_space(&[0.0, 0.0], &[1.0, 1.0], &[2.0, 2.0], &squared_euclidean);
+        let dis = distance_to_space(&[0.0, 0.0], &[(1.0, 2.0); 2], &squared_euclidean, &mut Vec::new());
         assert_eq!(dis, 2.0);
     }
 
     #[test]
     fn test_distance_outside_inf() {
         use crate::distance::squared_euclidean;
-        let dis = KdTree::<f64, i32, [f64; 2]>::distance_to_space(
+        let dis = distance_to_space(
             &[0.0, 0.0],
-            &[1.0, 1.0],
-            &[f64::INFINITY, f64::INFINITY],
+            &[(1.0, f64::INFINITY); 2],
             &squared_euclidean,
+            &mut Vec::new(),
         );
         assert_eq!(dis, 2.0);
     }
@@ -725,11 +502,11 @@ mod tests {
     #[test]
     fn test_distance_inside_inf() {
         use crate::distance::squared_euclidean;
-        let dis = KdTree::<f64, i32, [f64; 2]>::distance_to_space(
+        let dis = distance_to_space(
             &[2.0, 2.0],
-            &[f64::NEG_INFINITY, f64::NEG_INFINITY],
-            &[f64::INFINITY, f64::INFINITY],
+            &[(f64::NEG_INFINITY, f64::INFINITY); 2],
             &squared_euclidean,
+            &mut Vec::new(),
         );
         assert_eq!(dis, 0.0);
     }
@@ -737,19 +514,18 @@ mod tests {
     #[test]
     fn test_distance_inside_normal() {
         use crate::distance::squared_euclidean;
-        let dis =
-            KdTree::<f64, i32, [f64; 2]>::distance_to_space(&[2.0, 2.0], &[0.0, 0.0], &[3.0, 3.0], &squared_euclidean);
+        let dis = distance_to_space(&[2.0, 2.0], &[(0.0, 3.0); 2], &squared_euclidean, &mut Vec::new());
         assert_eq!(dis, 0.0);
     }
 
     #[test]
     fn distance_to_half_space() {
         use crate::distance::squared_euclidean;
-        let dis = KdTree::<f64, i32, [f64; 2]>::distance_to_space(
+        let dis = distance_to_space(
             &[-2.0, 0.0],
-            &[0.0, f64::NEG_INFINITY],
-            &[f64::INFINITY, f64::INFINITY],
+            &[(0.0, f64::INFINITY), (f64::NEG_INFINITY, f64::INFINITY)],
             &squared_euclidean,
+            &mut Vec::new(),
         );
         assert_eq!(dis, 4.0);
     }

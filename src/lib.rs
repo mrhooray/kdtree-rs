@@ -53,26 +53,21 @@
 //! );
 //! assert_eq!(
 //!     kdtree
-//!         .nearest_within_radius(&a.0, 4, Some(5f64), &squared_euclidean)
+//!         .nearest_within_radius(&a.0, 4, 5f64, &squared_euclidean)
 //!         .unwrap(),
 //!     vec![(0f64, &0), (2f64, &1)]
 //! );
 //! ```
 //!
-//! `nearest_within_radius` keeps the exact ordering guarantees of `nearest`; it
-//! still truncates by `k` and only filters out items whose distance exceeds the
-//! optional `radius`. Mutating results remains an iterator-only operation
-//! (e.g. `iter_nearest_within_radius_mut`) so the tree never hands out overlapping
-//! mutable borrows.
+//! `nearest_within_radius`, `iter_nearest_within_radius`, and `iter_nearest_within_radius_mut`
+//! take an inclusive radius in the units returned by the distance function. For
+//! `squared_euclidean`, pass the squared radius. Mutable iterators let you update
+//! values without moving points.
 //!
 //! `within` (and `within_count`) produce unordered batches that include every point
 //! inside the requested radius—sort the returned vector manually if you need a
 //! deterministic order. Use `bounding_box` for axis-aligned range queries when you
 //! only need raw `&T` references without ordering guarantees.
-
-#[cfg(feature = "serialize")]
-#[cfg_attr(feature = "serialize", macro_use)]
-extern crate serde_derive;
 
 pub mod distance;
 mod heap_element;
