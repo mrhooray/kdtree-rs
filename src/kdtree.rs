@@ -440,11 +440,15 @@ impl<A: Float + Zero + One, T, U: AsRef<[A]>> KdTree<A, T, U> {
                     }
                 }
             } else {
-                if curr.belongs_in_left(min_bounds) {
-                    pending.push(curr.left.as_ref().unwrap());
+                // Bounds expansion can leave points equal to the split in either child.
+                let dim = curr.split_dimension.unwrap();
+                let left = curr.left.as_ref().unwrap();
+                let right = curr.right.as_ref().unwrap();
+                if min_bounds[dim] <= left.max_bounds[dim] {
+                    pending.push(left);
                 }
-                if !curr.belongs_in_left(max_bounds) {
-                    pending.push(curr.right.as_ref().unwrap());
+                if max_bounds[dim] >= right.min_bounds[dim] {
+                    pending.push(right);
                 }
             }
         }
