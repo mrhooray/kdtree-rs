@@ -29,13 +29,33 @@ jobs:
           toolchain: stable
       - run: cargo test --all-features
   bench:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     needs: [lint, test]
     continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      # Share only measurements, not build artifacts, between the two checkouts.
+      CRITERION_HOME: ${{ github.workspace }}/target/criterion
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: stable
-      - run: cargo install critcmp --locked
-      - run: bash benches/ci.sh
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Benchmark base
+        working-directory: base
+        run: cargo bench --bench bench -- --save-baseline base
+      - name: Benchmark PR
+        working-directory: head
+        run: cargo bench --bench bench -- --save-baseline head
+      - name: Compare benchmarks
+        shell: bash
+        run: python3 head/benches/compare.py "$CRITERION_HOME" | tee -a "$GITHUB_STEP_SUMMARY"
