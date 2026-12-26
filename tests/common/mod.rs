@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use kdtree::KdTree;
 
 pub const POINT_A: ([f64; 2], usize) = ([0f64, 0f64], 0);

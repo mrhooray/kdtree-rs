@@ -1,6 +1,6 @@
-mod __util__;
+mod common;
 
-use __util__::{POINT_A, POINT_B, basic_tree};
+use common::{POINT_A, POINT_B, basic_tree};
 use kdtree::KdTree;
 use kdtree::distance::squared_euclidean;
 

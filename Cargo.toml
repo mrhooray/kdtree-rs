@@ -11,19 +11,14 @@ keywords = ["tree", "nearest", "neighbor", "search", "geo"]
 
 [dependencies]
 num-traits = "0.2"
-serde = { version = "1.0", optional = true }
-serde_derive = { version = "1.0", optional = true }
-thiserror = "2.0"
+serde = { version = "1", features = ["derive"], optional = true }
 
 [dev-dependencies]
-kdtree = { path = ".", features = ["serialize"] }
-rand = "0.9"
-serde = "1.0"
-serde_json = "1.0"
+serde_json = "1"
 criterion = { version = "0.8", default-features = false }
 
 [features]
-serialize = ["serde", "serde_derive"]
+serialize = ["dep:serde"]
 
 [[bench]]
 name = "bench"

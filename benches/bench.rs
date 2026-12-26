@@ -1,7 +1,4 @@
-extern crate criterion;
-extern crate kdtree;
-
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
 use kdtree::KdTree;
 use kdtree::distance::squared_euclidean;
 use std::collections::BTreeSet;
@@ -24,14 +21,19 @@ fn deterministic_points(len: usize) -> (Vec<([f64; 3], f64)>, ([f64; 3], f64)) {
 }
 
 fn bench_add_to_kdtree_with_1k_3d_points(c: &mut Criterion) {
-    let len = 1000usize;
-    let (points, point) = deterministic_points(len);
-    let mut kdtree = KdTree::with_capacity(3, 16);
-    for point in points.iter() {
-        kdtree.add(&point.0, point.1).unwrap();
-    }
+    let (points, point) = deterministic_points(1000);
     c.bench_function("bench_add_to_kdtree_with_1k_3d_points", |b| {
-        b.iter(|| kdtree.add(&point.0, point.1).unwrap());
+        b.iter_batched_ref(
+            || {
+                let mut tree = KdTree::with_capacity(3, 16);
+                for (coords, value) in &points {
+                    tree.add(coords, *value).unwrap();
+                }
+                tree
+            },
+            |tree| tree.add(&point.0, point.1).unwrap(),
+            BatchSize::LargeInput,
+        );
     });
 }
 
@@ -57,7 +59,7 @@ fn bench_nearest_within_radius_from_kdtree_with_1k_3d_points(c: &mut Criterion) 
     c.bench_function("bench_nearest_within_radius_from_kdtree_with_1k_3d_points", |b| {
         b.iter(|| {
             kdtree
-                .nearest_within_radius(&point.0, 8, Some(0.02), &squared_euclidean)
+                .nearest_within_radius(&point.0, 8, 0.02, &squared_euclidean)
                 .unwrap()
         });
     });
@@ -84,7 +86,7 @@ fn bench_nearest_within_radius_comparisons(c: &mut Criterion) {
             |b, &(k, radius)| {
                 b.iter(|| {
                     kdtree
-                        .nearest_within_radius(&point.0, k, Some(radius), &squared_euclidean)
+                        .nearest_within_radius(&point.0, k, radius, &squared_euclidean)
                         .unwrap()
                 });
             },

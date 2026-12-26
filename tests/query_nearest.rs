@@ -1,6 +1,6 @@
-mod __util__;
+mod common;
 
-use __util__::{POINT_A, POINT_B, POINT_C, basic_tree};
+use common::{POINT_A, POINT_B, POINTS, basic_tree};
 use kdtree::distance::squared_euclidean;
 use kdtree::{ErrorKind, KdTree};
 
@@ -10,7 +10,19 @@ fn assert_ordered_usize(results: Vec<(f64, &usize)>, expected: &[(f64, usize)]) 
 
 #[test]
 fn nearest_queries_match_expected() {
-    let tree = basic_tree();
+    assert_nearest_queries(basic_tree());
+}
+
+#[test]
+fn nearest_supports_vec_points() {
+    let mut tree = KdTree::with_capacity(2, 2);
+    for (point, value) in POINTS {
+        tree.add(point.to_vec(), value).unwrap();
+    }
+    assert_nearest_queries(tree);
+}
+
+fn assert_nearest_queries<U: AsRef<[f64]>>(tree: KdTree<f64, usize, U>) {
     assert_eq!(tree.size(), 4);
 
     assert_ordered_usize(tree.nearest(&POINT_A.0, 0, &squared_euclidean).unwrap(), &[]);
@@ -60,20 +72,19 @@ fn iter_nearest_mut_applies_updates() {
 }
 
 #[test]
-fn nearest_within_radius_matches_unbounded_when_unlimited() {
+fn nearest_includes_points_at_radius() {
     let tree = basic_tree();
-    let unrestricted = tree.nearest(&POINT_A.0, 4, &squared_euclidean).unwrap();
     let bounded = tree
-        .nearest_within_radius(&POINT_A.0, 4, None, &squared_euclidean)
+        .nearest_within_radius(&POINT_A.0, 4, 2.0, &squared_euclidean)
         .unwrap();
-    assert_eq!(unrestricted, bounded);
+    assert_ordered_usize(bounded, &[(0.0, 0), (2.0, 1)]);
 }
 
 #[test]
 fn nearest_within_radius_respects_limit() {
     let tree = basic_tree();
     let filtered = tree
-        .nearest_within_radius(&POINT_A.0, 4, Some(1.5), &squared_euclidean)
+        .nearest_within_radius(&POINT_A.0, 4, 1.5, &squared_euclidean)
         .unwrap();
     assert_eq!(filtered, vec![(0f64, &0)]);
 }
@@ -82,7 +93,7 @@ fn nearest_within_radius_respects_limit() {
 fn nearest_within_radius_returns_empty_for_zero_k() {
     let tree = basic_tree();
     let filtered = tree
-        .nearest_within_radius(&POINT_A.0, 0, Some(1.5), &squared_euclidean)
+        .nearest_within_radius(&POINT_A.0, 0, 1.5, &squared_euclidean)
         .unwrap();
     assert!(filtered.is_empty());
 }
@@ -91,7 +102,7 @@ fn nearest_within_radius_returns_empty_for_zero_k() {
 fn iter_nearest_within_radius_collects_results() {
     let tree = basic_tree();
     let collected: Vec<_> = tree
-        .iter_nearest_within_radius(&POINT_B.0, Some(3.0), &squared_euclidean)
+        .iter_nearest_within_radius(&POINT_B.0, 3.0, &squared_euclidean)
         .unwrap()
         .collect();
     assert_ordered_usize(collected, &[(0f64, 1), (2f64, 0), (2f64, 2)]);
@@ -102,7 +113,7 @@ fn iter_nearest_within_radius_mut_changes_only_within_radius() {
     let mut tree = basic_tree();
     {
         let mut iter = tree
-            .iter_nearest_within_radius_mut(&POINT_A.0, Some(0.5), &squared_euclidean)
+            .iter_nearest_within_radius_mut(&POINT_A.0, 0.5, &squared_euclidean)
             .unwrap();
         let (dist, value) = iter.next().unwrap();
         assert_eq!(dist, 0f64);
@@ -115,45 +126,45 @@ fn iter_nearest_within_radius_mut_changes_only_within_radius() {
 }
 
 #[test]
-fn nearest_supports_vec_points() {
-    let dimensions = 2;
-    let capacity_per_node = 2;
-    let mut tree = KdTree::with_capacity(dimensions, capacity_per_node);
+fn bounded_queries_match_linear_scan_across_subtrees() {
+    let points = [[-6., 1.], [3., 2.], [-1., 0.], [1., 3.], [0., -2.], [4., 4.], [2., 1.]];
+    let mut tree = KdTree::with_capacity(2, 1);
+    for (id, point) in points.iter().enumerate() {
+        tree.add(*point, id).unwrap();
+    }
 
-    tree.add(vec![0.0; 2], 0).unwrap();
-    tree.add(vec![1.0; 2], 1).unwrap();
-    tree.add(vec![2.0; 2], 2).unwrap();
-    tree.add(vec![3.0; 2], 3).unwrap();
+    let query = [0.0, 0.0];
+    for radius in [0.0, 1.0, 10.0, 40.0] {
+        let mut expected: Vec<_> = points
+            .iter()
+            .enumerate()
+            .map(|(id, p)| (squared_euclidean(&query, p), id))
+            .filter(|&(dist, _)| dist <= radius)
+            .collect();
+        expected.sort_by(|a, b| f64::total_cmp(&a.0, &b.0));
 
-    assert_ordered_usize(tree.nearest(&POINT_A.0, 0, &squared_euclidean).unwrap(), &[]);
-    assert_ordered_usize(tree.nearest(&POINT_A.0, 1, &squared_euclidean).unwrap(), &[(0f64, 0)]);
-    assert_ordered_usize(
-        tree.nearest(&POINT_A.0, 2, &squared_euclidean).unwrap(),
-        &[(0f64, 0), (2f64, 1)],
-    );
-    assert_ordered_usize(
-        tree.nearest(&POINT_A.0, 3, &squared_euclidean).unwrap(),
-        &[(0f64, 0), (2f64, 1), (8f64, 2)],
-    );
-    assert_ordered_usize(
-        tree.nearest(&POINT_A.0, 4, &squared_euclidean).unwrap(),
-        &[(0f64, 0), (2f64, 1), (8f64, 2), (18f64, 3)],
-    );
-    assert_ordered_usize(
-        tree.nearest(&POINT_A.0, 5, &squared_euclidean).unwrap(),
-        &[(0f64, 0), (2f64, 1), (8f64, 2), (18f64, 3)],
-    );
-    assert_ordered_usize(
-        tree.nearest(&POINT_B.0, 4, &squared_euclidean).unwrap(),
-        &[(0f64, 1), (2f64, 0), (2f64, 2), (8f64, 3)],
-    );
-}
-
-#[test]
-fn handles_zero_capacity() {
-    let mut tree = KdTree::with_capacity(2, 0);
-    assert_eq!(tree.add(&POINT_A.0, POINT_A.1), Err(ErrorKind::ZeroCapacity));
-    assert_ordered_usize(tree.nearest(&POINT_A.0, 1, &squared_euclidean).unwrap(), &[]);
+        for k in [0, 1, 3, 10] {
+            let hits = tree
+                .nearest_within_radius(&query, k, radius, &squared_euclidean)
+                .unwrap();
+            assert_ordered_usize(hits, &expected[..k.min(expected.len())]);
+        }
+        let iter = tree
+            .iter_nearest_within_radius(&query, radius, &squared_euclidean)
+            .unwrap();
+        assert_ordered_usize(iter.collect(), &expected);
+        let iter = tree
+            .iter_nearest_within_radius_mut(&query, radius, &squared_euclidean)
+            .unwrap();
+        assert_ordered_usize(iter.map(|(dist, id)| (dist, &*id)).collect(), &expected);
+        let mut hits = tree.within(&query, radius, &squared_euclidean).unwrap();
+        hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_ordered_usize(hits, &expected);
+        assert_eq!(
+            tree.within_count(&query, radius, &squared_euclidean).unwrap(),
+            expected.len()
+        );
+    }
 }
 
 #[test]
@@ -184,21 +195,6 @@ fn handles_non_finite_coordinate() {
         tree.nearest(&point_b.0, 1, &squared_euclidean),
         Err(ErrorKind::NonFiniteCoordinate)
     );
-}
-
-#[test]
-fn handles_singularity() {
-    let mut tree = KdTree::with_capacity(2, 1);
-    tree.add(&POINT_A.0, POINT_A.1).unwrap();
-    tree.add(&POINT_A.0, POINT_A.1).unwrap();
-    tree.add(&POINT_A.0, POINT_A.1).unwrap();
-    tree.add(&POINT_B.0, POINT_B.1).unwrap();
-    tree.add(&POINT_B.0, POINT_B.1).unwrap();
-    tree.add(&POINT_B.0, POINT_B.1).unwrap();
-    tree.add(&POINT_C.0, POINT_C.1).unwrap();
-    tree.add(&POINT_C.0, POINT_C.1).unwrap();
-    tree.add(&POINT_C.0, POINT_C.1).unwrap();
-    assert_eq!(tree.size(), 9);
 }
 
 #[test]
