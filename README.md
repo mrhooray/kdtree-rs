@@ -72,6 +72,7 @@ assert_eq!(
 
 - `nearest_within_radius`, `iter_nearest_within_radius`, and `iter_nearest_within_radius_mut` now take `r` instead of `Some(r)`. For `None`, use `nearest`, `iter_nearest`, or `iter_nearest_mut` instead.
 - Bounded and unbounded iterators now share the types `NearestIter` and `NearestIterMut`.
+- If you enabled `serde` or `serde_derive` on `kdtree` in `Cargo.toml`, use `features = ["serialize"]` instead.
 - The `serialize` format changed. Rebuild trees from the original points and values before saving in 0.9; 0.8 snapshots cannot be loaded directly.
 
 ## Benchmark
