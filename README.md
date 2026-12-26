@@ -80,13 +80,13 @@ Criterion estimates on Apple M4 with 3D points, leaf capacity 16, and squared Eu
 
 | Operation | Points | Time |
 | --- | ---: | ---: |
-| Insert one point | 1,000 | 43 ns |
-| Find 8 nearest neighbors | 1,000 | 262 ns |
-| Find up to 8 neighbors within 0.02 | 1,000 | 229 ns |
-| Collect matches within 0.1 | 2,000 | 804 ns |
-| Collect matches within 0.2 | 2,000 | 1,180 ns |
-| Count matches within 0.1 | 2,000 | 479 ns |
-| Count matches within 0.2 | 2,000 | 700 ns |
+| Insert one point | 1,024 | 30 ns |
+| Find 8 nearest neighbors | 1,024 | 306 ns |
+| Find up to 8 neighbors within 0.02 | 1,024 | 215 ns |
+| Collect matches within 0.1 | 2,048 | 812 ns |
+| Collect matches within 0.2 | 2,048 | 1,457 ns |
+| Count matches within 0.1 | 2,048 | 486 ns |
+| Count matches within 0.2 | 2,048 | 908 ns |
 
 ```sh
 cargo bench --bench bench -- '^bench_' --quick
