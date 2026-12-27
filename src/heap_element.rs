@@ -7,14 +7,36 @@ pub struct HeapElement<A, T> {
 }
 
 impl<A: FloatCore, T> Ord for HeapElement<A, T> {
+    #[inline]
     fn cmp(&self, other: &Self) -> Ordering {
         self.distance.partial_cmp(&other.distance).unwrap_or(Ordering::Equal)
     }
 }
 
 impl<A: FloatCore, T> PartialOrd for HeapElement<A, T> {
+    #[inline]
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
+    }
+
+    #[inline]
+    fn lt(&self, other: &Self) -> bool {
+        self.distance < other.distance
+    }
+
+    #[inline]
+    fn le(&self, other: &Self) -> bool {
+        self.distance <= other.distance
+    }
+
+    #[inline]
+    fn gt(&self, other: &Self) -> bool {
+        self.distance > other.distance
+    }
+
+    #[inline]
+    fn ge(&self, other: &Self) -> bool {
+        self.distance >= other.distance
     }
 }
 
