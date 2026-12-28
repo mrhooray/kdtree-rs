@@ -29,6 +29,24 @@ fn within_queries_match_expected() {
 }
 
 #[test]
+fn zero_radius_keeps_all_duplicate_points_after_splitting() {
+    let mut tree = KdTree::with_capacity(2, 1);
+    let query = [1.0, 1.0];
+    tree.add([0.0, 0.0], 0).unwrap();
+    tree.add(query, 1).unwrap();
+    tree.add([2.0, 2.0], 2).unwrap();
+    tree.add(query, 3).unwrap();
+
+    let expected = [(0.0, 1), (0.0, 3)];
+    assert_unordered_usize(tree.within(&query, 0.0, &squared_euclidean).unwrap(), &expected);
+    assert_eq!(tree.within_count(&query, 0.0, &squared_euclidean).unwrap(), 2);
+    let iter = tree
+        .iter_nearest_within_radius(&query, 0.0, &squared_euclidean)
+        .unwrap();
+    assert_unordered_usize(iter.collect(), &expected);
+}
+
+#[test]
 fn within_handles_pending_order_tree() {
     let item1 = ([0f64], 1);
     let item2 = ([100f64], 2);
