@@ -28,6 +28,9 @@ jobs:
         with:
           toolchain: stable
       - run: cargo test --all-features
+      - run: rustup target add riscv32imac-unknown-none-elf
+      - run: cargo check --lib --target riscv32imac-unknown-none-elf
+      - run: cargo check --lib --target riscv32imac-unknown-none-elf --features serialize
   bench:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

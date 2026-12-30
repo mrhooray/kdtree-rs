@@ -17,6 +17,8 @@ Add `kdtree` to `Cargo.toml`
 kdtree = "0.9.0"
 ```
 
+`kdtree` supports `no_std` with a global allocator. No additional features are required.
+
 Add points to kdtree and query nearest n points with distance function
 
 ```rust
@@ -67,6 +69,12 @@ assert_eq!(
     vec![(0f64, &1), (2f64, &0), (2f64, &2), (8f64, &3)]
 );
 ```
+
+## Migrating from 0.9
+
+- `f32` and `f64` calls are unchanged.
+- Generic callers need `T: num_traits::float::FloatCore` instead of `T: num_traits::Float`.
+- Keep both bounds if your code also needs `Float` methods.
 
 ## Migrating from 0.8
 

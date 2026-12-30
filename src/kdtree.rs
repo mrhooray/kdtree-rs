@@ -1,6 +1,7 @@
-use std::collections::BinaryHeap;
+use alloc::{boxed::Box, collections::BinaryHeap, vec, vec::Vec};
+use core::fmt;
 
-use num_traits::Float;
+use num_traits::float::FloatCore;
 #[cfg(feature = "serialize")]
 use serde::{Deserialize, Serialize};
 
@@ -32,7 +33,7 @@ struct Split<A> {
     value: A,
 }
 
-impl<A: Float> Split<A> {
+impl<A: FloatCore> Split<A> {
     fn side(&self, point: &[A]) -> usize {
         usize::from(point[self.axis] >= self.value)
     }
@@ -45,8 +46,8 @@ pub enum ErrorKind {
     ZeroCapacity,
 }
 
-impl std::fmt::Display for ErrorKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for ErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::WrongDimension => "wrong dimension",
             Self::NonFiniteCoordinate => "non-finite coordinate",
@@ -55,9 +56,9 @@ impl std::fmt::Display for ErrorKind {
     }
 }
 
-impl std::error::Error for ErrorKind {}
+impl core::error::Error for ErrorKind {}
 
-impl<A: Float, T, U: AsRef<[A]>> KdTree<A, T, U> {
+impl<A: FloatCore, T, U: AsRef<[A]>> KdTree<A, T, U> {
     /// Create a tree with the given number of dimensions and a leaf capacity of 16.
     pub fn new(dims: usize) -> Self {
         Self::with_capacity(dims, 16)
@@ -135,13 +136,13 @@ impl<A: Float, T, U: AsRef<[A]>> KdTree<A, T, U> {
             axis,
             value: if midpoint > min { midpoint } else { max },
         };
-        let mut children = Box::new(std::array::from_fn(|_| {
+        let mut children = Box::new(core::array::from_fn(|_| {
             Self::with_capacity(self.bounds.len(), self.capacity)
         }));
         let Node::Leaf(entries) = &mut self.node else {
             unreachable!()
         };
-        for (point, data) in std::mem::take(entries) {
+        for (point, data) in core::mem::take(entries) {
             children[split.side(point.as_ref())].insert(point, data);
         }
         self.node = Node::Stem { split, children };
@@ -396,7 +397,7 @@ impl<A: Float, T, U: AsRef<[A]>> KdTree<A, T, U> {
     }
 }
 
-fn distance_to_space<A: Float>(
+fn distance_to_space<A: FloatCore>(
     point: &[A],
     bounds: &[(A, A)],
     distance: &impl Fn(&[A], &[A]) -> A,
@@ -412,7 +413,7 @@ fn distance_to_space<A: Float>(
 // Both iterators descend through disjoint children. Only the borrow of each node and value differs.
 macro_rules! nearest_iter {
     ($name:ident $(, $mutable:tt)?) => {
-        pub struct $name<'a, A: Float, T, U: AsRef<[A]>, F: Fn(&[A], &[A]) -> A> {
+        pub struct $name<'a, A: FloatCore, T, U: AsRef<[A]>, F: Fn(&[A], &[A]) -> A> {
             point: &'a [A],
             distance: &'a F,
             radius: A,
@@ -421,7 +422,7 @@ macro_rules! nearest_iter {
             scratch: Vec<A>,
         }
 
-        impl<'a, A: Float, T, U: AsRef<[A]>, F: Fn(&[A], &[A]) -> A> Iterator for $name<'a, A, T, U, F> {
+        impl<'a, A: FloatCore, T, U: AsRef<[A]>, F: Fn(&[A], &[A]) -> A> Iterator for $name<'a, A, T, U, F> {
             type Item = (A, &'a $($mutable)? T);
 
             fn next(&mut self) -> Option<Self::Item> {
@@ -465,7 +466,7 @@ nearest_iter!(NearestIterMut, mut);
 
 #[cfg(test)]
 mod tests {
-    use super::{KdTree, Node, distance_to_space};
+    use super::{KdTree, Node, Vec, distance_to_space};
 
     #[test]
     fn it_holds_onto_capacity_before_splitting() {
