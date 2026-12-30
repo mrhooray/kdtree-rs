@@ -200,7 +200,7 @@ impl<A: FloatCore, T, U: AsRef<[A]>> KdTree<A, T, U> {
         if num == 0 {
             return Ok(Vec::new());
         }
-        let mut best = BinaryHeap::new();
+        let mut best = BinaryHeap::with_capacity(num);
         self.visit(point, distance, radius, |dist, value, limit| {
             let item = HeapElement {
                 distance: dist,
@@ -245,8 +245,8 @@ impl<A: FloatCore, T, U: AsRef<[A]>> KdTree<A, T, U> {
     where
         F: Fn(&[A], &[A]) -> A,
     {
-        let mut scratch = Vec::new();
-        let mut pending = Vec::new();
+        let mut scratch = Scratch::new();
+        let mut pending: StackVec<(A, &'a Self), 64> = StackVec::new((A::zero(), self));
         let mut curr = self;
         loop {
             match &curr.node {
@@ -356,7 +356,8 @@ impl<A: FloatCore, T, U: AsRef<[A]>> KdTree<A, T, U> {
         self.check_point(min)?;
         self.check_point(max)?;
         let mut matches = Vec::new();
-        let mut pending = vec![self];
+        let mut pending: StackVec<&Self, 64> = StackVec::new(self);
+        pending.push(self);
         while let Some(curr) = pending.pop() {
             match &curr.node {
                 Node::Leaf(entries) => {
@@ -397,15 +398,94 @@ impl<A: FloatCore, T, U: AsRef<[A]>> KdTree<A, T, U> {
     }
 }
 
-fn distance_to_space<A: FloatCore>(
+/// Stack-backed LIFO stack with a heap overflow, preserving push/pop order exactly.
+struct StackVec<T: Copy, const N: usize> {
+    items: [T; N],
+    len: usize,
+    overflow: Vec<T>,
+}
+
+impl<T: Copy, const N: usize> StackVec<T, N> {
+    /// Create an empty stack; `fill` initializes the backing slots.
+    fn new(fill: T) -> Self {
+        Self {
+            items: [fill; N],
+            len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, item: T) {
+        if self.len < N {
+            self.items[self.len] = item;
+            self.len += 1;
+        } else {
+            self.overflow.push(item);
+        }
+    }
+
+    fn pop(&mut self) -> Option<T> {
+        if let Some(item) = self.overflow.pop() {
+            Some(item)
+        } else {
+            self.len = self.len.checked_sub(1)?;
+            Some(self.items[self.len])
+        }
+    }
+}
+
+/// Stack buffer for clamped query points, spilling to the heap past 16 dimensions.
+struct Scratch<A: FloatCore> {
+    stack: [A; 16],
+    heap: Vec<A>,
+}
+
+impl<A: FloatCore> Scratch<A> {
+    fn new() -> Self {
+        Self {
+            stack: [A::zero(); 16],
+            heap: Vec::new(),
+        }
+    }
+}
+
+trait ScratchBuffer<A: FloatCore> {
+    /// Return a buffer of exactly `dims` elements for clamping.
+    fn buffer(&mut self, dims: usize) -> &mut [A];
+}
+
+impl<A: FloatCore> ScratchBuffer<A> for Vec<A> {
+    fn buffer(&mut self, dims: usize) -> &mut [A] {
+        self.clear();
+        self.resize(dims, A::zero());
+        self
+    }
+}
+
+impl<A: FloatCore> ScratchBuffer<A> for Scratch<A> {
+    fn buffer(&mut self, dims: usize) -> &mut [A] {
+        if dims <= self.stack.len() {
+            &mut self.stack[..dims]
+        } else {
+            self.heap.clear();
+            self.heap.resize(dims, A::zero());
+            &mut self.heap
+        }
+    }
+}
+
+fn distance_to_space<A: FloatCore, S: ScratchBuffer<A>>(
     point: &[A],
     bounds: &[(A, A)],
     distance: &impl Fn(&[A], &[A]) -> A,
-    scratch: &mut Vec<A>,
+    scratch: &mut S,
 ) -> A {
-    scratch.clear();
-    scratch.extend(point.iter().zip(bounds).map(|(&x, &(min, max))| x.max(min).min(max)));
-    distance(point, scratch)
+    let dims = point.len().min(bounds.len());
+    let buffer = scratch.buffer(dims);
+    for ((slot, &x), &(min, max)) in buffer.iter_mut().zip(point).zip(bounds) {
+        *slot = x.max(min).min(max);
+    }
+    distance(point, buffer)
 }
 
 // === Lazy nearest queries ===
@@ -467,6 +547,24 @@ nearest_iter!(NearestIterMut, mut);
 #[cfg(test)]
 mod tests {
     use super::{KdTree, Node, Vec, distance_to_space};
+
+    #[test]
+    fn stack_vec_preserves_lifo_order_across_overflow() {
+        let mut stack: super::StackVec<usize, 64> = super::StackVec::new(0);
+        let mut expected = Vec::new();
+        for round in 0..3 {
+            for i in 0..(100 + round * 20) {
+                let item = round * 1000 + i;
+                stack.push(item);
+                expected.push(item);
+            }
+            while let Some(item) = expected.pop() {
+                assert_eq!(stack.pop(), Some(item));
+            }
+        }
+        assert_eq!(stack.pop(), None);
+        assert_eq!(stack.pop(), None);
+    }
 
     #[test]
     fn it_holds_onto_capacity_before_splitting() {
