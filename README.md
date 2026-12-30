@@ -17,6 +17,9 @@ Add `kdtree` to `Cargo.toml`
 kdtree = "0.9.0"
 ```
 
+For `no_std` targets, set `default-features = false` and `features = ["libm"]`
+on the dependency. A global allocator is required. Add `serialize` for Serde support.
+
 Add points to kdtree and query nearest n points with distance function
 
 ```rust

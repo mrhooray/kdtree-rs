@@ -1,4 +1,5 @@
-use std::collections::BinaryHeap;
+use alloc::{boxed::Box, collections::BinaryHeap, vec, vec::Vec};
+use core::fmt;
 
 use num_traits::Float;
 #[cfg(feature = "serialize")]
@@ -45,8 +46,8 @@ pub enum ErrorKind {
     ZeroCapacity,
 }
 
-impl std::fmt::Display for ErrorKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for ErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::WrongDimension => "wrong dimension",
             Self::NonFiniteCoordinate => "non-finite coordinate",
@@ -55,7 +56,7 @@ impl std::fmt::Display for ErrorKind {
     }
 }
 
-impl std::error::Error for ErrorKind {}
+impl core::error::Error for ErrorKind {}
 
 impl<A: Float, T, U: AsRef<[A]>> KdTree<A, T, U> {
     /// Create a tree with the given number of dimensions and a leaf capacity of 16.
@@ -135,13 +136,13 @@ impl<A: Float, T, U: AsRef<[A]>> KdTree<A, T, U> {
             axis,
             value: if midpoint > min { midpoint } else { max },
         };
-        let mut children = Box::new(std::array::from_fn(|_| {
+        let mut children = Box::new(core::array::from_fn(|_| {
             Self::with_capacity(self.bounds.len(), self.capacity)
         }));
         let Node::Leaf(entries) = &mut self.node else {
             unreachable!()
         };
-        for (point, data) in std::mem::take(entries) {
+        for (point, data) in core::mem::take(entries) {
             children[split.side(point.as_ref())].insert(point, data);
         }
         self.node = Node::Stem { split, children };
@@ -465,7 +466,7 @@ nearest_iter!(NearestIterMut, mut);
 
 #[cfg(test)]
 mod tests {
-    use super::{KdTree, Node, distance_to_space};
+    use super::{KdTree, Node, Vec, distance_to_space};
 
     #[test]
     fn it_holds_onto_capacity_before_splitting() {

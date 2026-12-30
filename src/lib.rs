@@ -69,8 +69,18 @@
 //! deterministic order. Use `bounding_box` for axis-aligned range queries when you
 //! only need raw `&T` references without ordering guarantees.
 
+#![cfg_attr(not(feature = "std"), no_std)]
+
+extern crate alloc;
+
+#[cfg(not(any(feature = "std", feature = "libm")))]
+compile_error!("enable the `libm` feature when disabling `std`");
+
+#[cfg(any(feature = "std", feature = "libm"))]
 pub mod distance;
+#[cfg(any(feature = "std", feature = "libm"))]
 mod heap_element;
+#[cfg(any(feature = "std", feature = "libm"))]
 pub mod kdtree;
-pub use crate::kdtree::ErrorKind;
-pub use crate::kdtree::KdTree;
+#[cfg(any(feature = "std", feature = "libm"))]
+pub use crate::kdtree::{ErrorKind, KdTree};
