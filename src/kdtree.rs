@@ -200,6 +200,8 @@ impl<A: FloatCore, T, U: AsRef<[A]>> KdTree<A, T, U> {
         if num == 0 {
             return Ok(Vec::new());
         }
+        // Reserving up front pays off for k >= 8; tiny-radius queries that fill only a few
+        // slots accept one small allocation in exchange.
         let mut best = BinaryHeap::with_capacity(num);
         self.visit(point, distance, radius, |dist, value, limit| {
             let item = HeapElement {
@@ -263,9 +265,12 @@ impl<A: FloatCore, T, U: AsRef<[A]>> KdTree<A, T, U> {
                 Node::Stem { split, children } => {
                     let near = split.side(point);
                     let far = &children[1 - near];
-                    let lower = if dims == VECTOR_DIMS {
+                    // Bounds of deserialized children need not match the point length, so use
+                    // the fixed-size scratch paths only when the far bounds cover every dimension
+                    // and fall back to `distance_to_space` (zip semantics) otherwise.
+                    let lower = if dims == VECTOR_DIMS && far.bounds.len() == VECTOR_DIMS {
                         distance_to_space_8(point, &far.bounds, distance, &mut scratch_buf)
-                    } else if dims <= INLINE_SCRATCH {
+                    } else if dims <= INLINE_SCRATCH && far.bounds.len() >= dims {
                         distance_to_space_into(point, &far.bounds, distance, &mut scratch_buf[..dims])
                     } else {
                         distance_to_space(point, &far.bounds, distance, &mut scratch_vec)
