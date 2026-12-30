@@ -200,7 +200,7 @@ impl<A: FloatCore, T, U: AsRef<[A]>> KdTree<A, T, U> {
         if num == 0 {
             return Ok(Vec::new());
         }
-        let mut best = BinaryHeap::new();
+        let mut best = BinaryHeap::with_capacity(num);
         self.visit(point, distance, radius, |dist, value, limit| {
             let item = HeapElement {
                 distance: dist,
@@ -245,17 +245,42 @@ impl<A: FloatCore, T, U: AsRef<[A]>> KdTree<A, T, U> {
     where
         F: Fn(&[A], &[A]) -> A,
     {
-        let mut scratch = Vec::new();
-        let mut pending = Vec::new();
+        const INLINE_PENDING: usize = 16;
+        const INLINE_SCRATCH: usize = 4;
+        const VECTOR_DIMS: usize = 8;
+        let dims = point.len();
+        // Tiny dimensions clamp into a stack buffer; 8D uses a fixed-length loop the compiler
+        // vectorizes; other dimensions keep the Vec path, whose loop also vectorizes.
+        let mut scratch_buf = [A::zero(); VECTOR_DIMS];
+        let mut scratch_vec = Vec::new();
+        // Deferred subtrees stay on the stack, spilling to a Vec past INLINE_PENDING entries.
+        let mut pending_buf = [(A::zero(), self); INLINE_PENDING];
+        let mut pending_len = 0usize;
+        let mut pending_heap: Vec<(A, &'a Self)> = Vec::new();
         let mut curr = self;
         loop {
             match &curr.node {
                 Node::Stem { split, children } => {
                     let near = split.side(point);
                     let far = &children[1 - near];
-                    let lower = distance_to_space(point, &far.bounds, distance, &mut scratch);
+                    let lower = if dims == VECTOR_DIMS {
+                        distance_to_space_8(point, &far.bounds, distance, &mut scratch_buf)
+                    } else if dims <= INLINE_SCRATCH {
+                        distance_to_space_into(point, &far.bounds, distance, &mut scratch_buf[..dims])
+                    } else {
+                        distance_to_space(point, &far.bounds, distance, &mut scratch_vec)
+                    };
                     if lower <= limit {
-                        pending.push((lower, far));
+                        if !pending_heap.is_empty() || pending_len == INLINE_PENDING {
+                            if pending_heap.is_empty() {
+                                pending_heap.extend_from_slice(&pending_buf[..pending_len]);
+                                pending_len = 0;
+                            }
+                            pending_heap.push((lower, far));
+                        } else {
+                            pending_buf[pending_len] = (lower, far);
+                            pending_len += 1;
+                        }
                     }
                     curr = &children[near];
                 }
@@ -268,7 +293,15 @@ impl<A: FloatCore, T, U: AsRef<[A]>> KdTree<A, T, U> {
                     }
                     // A nearer leaf may have tightened the cutoff since this subtree was queued.
                     loop {
-                        let Some((lower, next)) = pending.pop() else { return };
+                        let next = if !pending_heap.is_empty() {
+                            pending_heap.pop()
+                        } else if pending_len > 0 {
+                            pending_len -= 1;
+                            Some(pending_buf[pending_len])
+                        } else {
+                            None
+                        };
+                        let Some((lower, next)) = next else { return };
                         if lower <= limit {
                             curr = next;
                             break;
@@ -405,6 +438,40 @@ fn distance_to_space<A: FloatCore>(
 ) -> A {
     scratch.clear();
     scratch.extend(point.iter().zip(bounds).map(|(&x, &(min, max))| x.max(min).min(max)));
+    distance(point, scratch)
+}
+
+/// Like `distance_to_space_into` for 8 dimensions, with a fixed-length clamp loop the compiler vectorizes.
+fn distance_to_space_8<A: FloatCore>(
+    point: &[A],
+    bounds: &[(A, A)],
+    distance: &impl Fn(&[A], &[A]) -> A,
+    scratch: &mut [A; 8],
+) -> A {
+    let point = &point[..8];
+    let bounds = &bounds[..8];
+    for i in 0..8 {
+        let (min, max) = bounds[i];
+        scratch[i] = point[i].max(min).min(max);
+    }
+    distance(point, &scratch[..])
+}
+
+/// Like `distance_to_space`, but clamps into the caller-provided scratch slice.
+fn distance_to_space_into<A: FloatCore>(
+    point: &[A],
+    bounds: &[(A, A)],
+    distance: &impl Fn(&[A], &[A]) -> A,
+    scratch: &mut [A],
+) -> A {
+    let n = scratch.len().min(point.len()).min(bounds.len());
+    let point = &point[..n];
+    let bounds = &bounds[..n];
+    let scratch = &mut scratch[..n];
+    for i in 0..n {
+        let (min, max) = bounds[i];
+        scratch[i] = point[i].max(min).min(max);
+    }
     distance(point, scratch)
 }
 
