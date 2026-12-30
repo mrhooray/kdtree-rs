@@ -17,6 +17,13 @@ Add `kdtree` to `Cargo.toml`
 kdtree = "0.9.0"
 ```
 
+`kdtree` works in `std` and `no_std` applications without extra features.
+`no_std` targets need a global allocator, including when using `serialize`.
+
+If you're upgrading from 0.9, `f32` and `f64` calls are unchanged. Generic
+callers need `T: num_traits::float::FloatCore` instead of `T: num_traits::Float`.
+Keep both bounds if your code also needs `Float` methods.
+
 Add points to kdtree and query nearest n points with distance function
 
 ```rust

@@ -69,6 +69,10 @@
 //! deterministic order. Use `bounding_box` for axis-aligned range queries when you
 //! only need raw `&T` references without ordering guarantees.
 
+#![no_std]
+
+extern crate alloc;
+
 pub mod distance;
 mod heap_element;
 pub mod kdtree;

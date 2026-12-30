@@ -10,8 +10,8 @@ license = "MIT OR Apache-2.0"
 keywords = ["tree", "nearest", "neighbor", "search", "geo"]
 
 [dependencies]
-num-traits = "0.2"
-serde = { version = "1", features = ["derive"], optional = true }
+num-traits = { version = "0.2", default-features = false }
+serde = { version = "1", default-features = false, features = ["alloc", "derive"], optional = true }
 
 [dev-dependencies]
 serde_json = "1"
