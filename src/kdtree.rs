@@ -66,11 +66,14 @@ impl<A: FloatCore, T, U: AsRef<[A]>> KdTree<A, T, U> {
 
     /// Create a tree with a custom leaf capacity. Identical points can share a larger leaf.
     pub fn with_capacity(dimensions: usize, capacity: usize) -> Self {
+        // A leaf holds up to `capacity + 1` entries before it splits, so reserve that much up
+        // front. `usize::MAX` never splits; reserve nothing for it to avoid overflow.
+        let leaf_capacity = if capacity == usize::MAX { 0 } else { capacity + 1 };
         Self {
             capacity,
             size: 0,
             bounds: vec![(A::max_value(), A::min_value()); dimensions].into_boxed_slice(),
-            node: Node::Leaf(Vec::new()),
+            node: Node::Leaf(Vec::with_capacity(leaf_capacity)),
         }
     }
 
@@ -200,7 +203,9 @@ impl<A: FloatCore, T, U: AsRef<[A]>> KdTree<A, T, U> {
         if num == 0 {
             return Ok(Vec::new());
         }
-        let mut best = BinaryHeap::new();
+        // Reserve all `num` result slots up front. Small-radius queries that fill fewer slots
+        // accept one allocation in exchange for no heap growth during the search.
+        let mut best = BinaryHeap::with_capacity(num);
         self.visit(point, distance, radius, |dist, value, limit| {
             let item = HeapElement {
                 distance: dist,
