@@ -14,7 +14,7 @@ Add `kdtree` to `Cargo.toml`
 
 ```toml
 [dependencies]
-kdtree = "0.9.0"
+kdtree = "0.10.0"
 ```
 
 `kdtree` supports `no_std` with a global allocator. No additional features are required.
