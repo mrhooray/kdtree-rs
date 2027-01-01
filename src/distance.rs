@@ -22,12 +22,58 @@ use num_traits::float::FloatCore;
 /// # Panics
 ///
 /// Panics if the slices have different lengths and debug assertions are enabled.
+#[inline]
 pub fn squared_euclidean<T: FloatCore>(a: &[T], b: &[T]) -> T {
     debug_assert_eq!(a.len(), b.len());
-    a.iter()
-        .zip(b.iter())
-        .map(|(x, y)| ((*x) - (*y)) * ((*x) - (*y)))
-        .fold(T::zero(), core::ops::Add::add)
+    match (a, b) {
+        ([a0], [b0]) => {
+            let d0 = *a0 - *b0;
+            d0 * d0
+        }
+        ([a0, a1], [b0, b1]) => {
+            let d0 = *a0 - *b0;
+            let d1 = *a1 - *b1;
+            d0 * d0 + d1 * d1
+        }
+        ([a0, a1, a2], [b0, b1, b2]) => {
+            let d0 = *a0 - *b0;
+            let d1 = *a1 - *b1;
+            let d2 = *a2 - *b2;
+            d0 * d0 + d1 * d1 + d2 * d2
+        }
+        ([a0, a1, a2, a3], [b0, b1, b2, b3]) => {
+            let d0 = *a0 - *b0;
+            let d1 = *a1 - *b1;
+            let d2 = *a2 - *b2;
+            let d3 = *a3 - *b3;
+            (d0 * d0 + d1 * d1) + (d2 * d2 + d3 * d3)
+        }
+        _ => {
+            let n = a.len().min(b.len());
+            let (a_chunks, a_rem) = a[..n].as_chunks::<4>();
+            let (b_chunks, b_rem) = b[..n].as_chunks::<4>();
+            let mut s0 = T::zero();
+            let mut s1 = T::zero();
+            let mut s2 = T::zero();
+            let mut s3 = T::zero();
+            for (ac, bc) in a_chunks.iter().zip(b_chunks) {
+                let d0 = ac[0] - bc[0];
+                let d1 = ac[1] - bc[1];
+                let d2 = ac[2] - bc[2];
+                let d3 = ac[3] - bc[3];
+                s0 = s0 + d0 * d0;
+                s1 = s1 + d1 * d1;
+                s2 = s2 + d2 * d2;
+                s3 = s3 + d3 * d3;
+            }
+            let mut sum = (s0 + s1) + (s2 + s3);
+            for (&x, &y) in a_rem.iter().zip(b_rem) {
+                let d = x - y;
+                sum = sum + d * d;
+            }
+            sum
+        }
+    }
 }
 
 #[cfg(debug_assertions)]
